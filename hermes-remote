@@ -453,7 +453,15 @@ def cmd_enroll_handler(a):
                 raise ValueError("this Mac is already enrolled with a different key; ask the owner to revoke it first")
             if diag:
                 old.update(diag=diag, diag_ts=now())
-                save(st)
+            want = slug(str(d.get("hostname", "")))
+            nm = same[0]
+            if str(d.get("hostname", "")).strip() and want != nm and want not in st["nodes"]:
+                st["nodes"][want] = st["nodes"].pop(nm)  # same keys, so the person at the PC may rename it
+                nm = want
+                with open(SDIR / "events.log", "a") as f:
+                    f.write(f"{now()} renamed {same[0]} -> {want} (installer re-run, same keys)\n")
+            save(st)
+            same = [nm]
             print(f"OK {old['ssh_port']} {old['vnc_port']} {same[0]} {old.get('sudo', 'yes')}")  # idempotent re-run / repair
             return
         jrec = None
@@ -642,6 +650,20 @@ def cmd_export_config(a):
     files = ["installer/mac-installer.sh.tmpl", "installer/helper.js", "installer/launcher.js", "installer/win-installer.ps1.tmpl", "installer/win-helper.ps1", "installer/linux-installer.sh.tmpl", "installer/linux-helper.sh", "config/relay.env"]
     (out / "MANIFEST.sha256").write_text("".join(f"{hashlib.sha256((out / f).read_bytes()).hexdigest()}  {f}\n" for f in files))
     print(f"wrote {out}/config/relay.env and MANIFEST.sha256; commit and push, then run join-link on")
+
+
+def cmd_rename(a):
+    st = load()
+    name = resolve(st, a.name)
+    new = a.new
+    if not NAME_RE.match(new):
+        die("name: lowercase letters/digits/dashes, 2-31 chars")
+    if new in st["nodes"] or any(v.get("nickname") == new for v in st["nodes"].values()):
+        die("that name is already in use")
+    st["nodes"][new] = st["nodes"].pop(name)
+    save(st)
+    write_relay_files(st)
+    print(f"{name} is now named {new}")
 
 
 def cmd_nickname(a):
@@ -1296,6 +1318,7 @@ def main():
     s = sp.add_parser("join-link", help="turn the always-on public setup command on or off"); s.add_argument("mode", choices=("on", "off", "status")); s.add_argument("--sudo", choices=("yes", "ask", "no"), default="yes"); s.add_argument("--force", action="store_true"); s.set_defaults(f=cmd_join_link)
     s = sp.add_parser("close-join", help="close the setup window now"); s.set_defaults(f=cmd_close_join)
     s = sp.add_parser("export-config", help="write the public client settings used by join.sh"); s.add_argument("--out"); s.add_argument("--owner"); s.set_defaults(f=cmd_export_config)
+    s = sp.add_parser("rename"); s.add_argument("name"); s.add_argument("new"); s.set_defaults(f=cmd_rename)
     s = sp.add_parser("nickname"); s.add_argument("name"); s.add_argument("nickname"); s.set_defaults(f=cmd_nickname)
     s = sp.add_parser("enroll-handler"); s.add_argument("name"); s.set_defaults(f=cmd_enroll_handler)
     s = sp.add_parser("approve"); s.add_argument("name"); s.add_argument("code"); s.set_defaults(f=cmd_approve)
@@ -1312,7 +1335,7 @@ def main():
     s = sp.add_parser("vnc"); s.add_argument("name"); s.set_defaults(f=cmd_vnc)
     s = sp.add_parser("doctor"); s.add_argument("name"); s.set_defaults(f=cmd_doctor)
     a = p.parse_args()
-    if a.f in (cmd_relay_setup, cmd_new_installer, cmd_enroll_handler, cmd_approve, cmd_revoke, cmd_nickname, cmd_new_join, cmd_close_join, cmd_join_link):
+    if a.f in (cmd_relay_setup, cmd_new_installer, cmd_enroll_handler, cmd_approve, cmd_revoke, cmd_nickname, cmd_rename, cmd_new_join, cmd_close_join, cmd_join_link):
         with locked():
             a.f(a)
     else:

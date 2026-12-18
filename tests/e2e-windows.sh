@@ -162,6 +162,11 @@ assert "front-desk" not in n and n["lobby-pc"]["ssh_port"] == int(sys.argv[2]) a
 PY
 runinst "$T/x64.ps1" "Desk PC" "kim" "$T/winbase5" >"$T/inst5c.out" 2>&1 || { cat "$T/inst5c.out"; failx "default re-run"; }
 grep -q "registered as 'lobby-pc'" "$T/inst5c.out" && pass "a plain re-run keeps the chosen name (default is the enrolled name)" || { cat "$T/inst5c.out"; failx "name reverted"; }
+# 5b3. an already approved PC re-run with another typed name is renamed (same keys, same port)
+"$HR" approve lobby-pc "$(grep -oE '[0-9A-F]{5}-[0-9A-F]{5}' "$T/inst5c.out" | tail -1)" >/dev/null || failx "approve lobby-pc"
+HR_NODE_NAME="Back Office" runinst "$T/x64.ps1" "Desk PC" "kim" "$T/winbase5" >"$T/inst5d.out" 2>&1 || { cat "$T/inst5d.out"; failx "active rename re-run"; }
+grep -q "registered as 'back-office'" "$T/inst5d.out" && "$HR" list | grep -q "^back-office .*active" && ! "$HR" list | grep -q "^lobby-pc" && pass "approved PC renamed to 'back-office' by a re-run, still active" || { "$HR" list; failx "active rename"; }
+"$HR" rename back-office reception >/dev/null && "$HR" list | grep -q "^reception .*active" && pass "hermes-remote rename works" || failx "rename command"
 # 5c. join mode (public key): refused while the link is off, accepted when on
 ssh-keygen -q -t ed25519 -N '' -f "$T/dummy" >/dev/null
 JOINED_OFF=$(HR_BASE="$T/winbase3" HR_FAKE_HOSTNAME="Test Laptop" HR_FAKE_USER="tester2" "$PWSH" -NoProfile -NonInteractive -File "$T/joined.ps1" 2>&1 || true)
