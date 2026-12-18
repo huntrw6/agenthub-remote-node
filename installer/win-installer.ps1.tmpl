@@ -84,6 +84,7 @@ function Invoke-Native([string]$Exe, [string[]]$Arguments, [byte[]]$StdIn, [int]
         [void]$t1.Wait(5000); [void]$t2.Wait(5000)
     } else {
         try { $p.Kill() } catch { }
+        [void]$t1.Wait(2000); [void]$t2.Wait(2000)
     }
     $enc = [System.Text.Encoding]::UTF8
     return @{ Code = $code; Out = $enc.GetString($so.ToArray()); Err = $enc.GetString($se.ToArray()) }
@@ -361,13 +362,38 @@ try {
         foreach ($f in @('sshd_config', 'authorized_keys', 'allowed_signers')) { Set-PrivateAcl (Join-Path $Base $f) $false }
         [void](Invoke-Native 'icacls.exe' @((Join-Path $Base 'allowed_signers'), '/grant', '*S-1-5-32-545:R') $null 30)   # the helper checks job signatures with it
         $sshd = Join-Path $SshDir 'sshd.exe'
-        New-Item -ItemType Directory -Force -Path (Join-Path (Join-Path $env:ProgramData 'ssh') 'logs') | Out-Null   # OpenSSH for Windows writes its log here
-        $bin = '"' + $sshd + '" -f "' + (Join-Path $Base 'sshd_config') + '"'
+        # OpenSSH for Windows refuses to start when these folders can be changed by ordinary users (Microsoft: Event 7031 / error 1067).
+        # A new folder under ProgramData inherits 'Users can create files', so set the exact permissions Microsoft documents.
+        $sshData = Join-Path $env:ProgramData 'ssh'
+        $sshLogs = Join-Path $sshData 'logs'
+        New-Item -ItemType Directory -Force -Path $sshLogs | Out-Null
+        foreach ($d in @($sshData, $sshLogs)) {
+            $r = Invoke-Native 'icacls.exe' @($d, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '/grant:r', '*S-1-5-11:(OI)(CI)RX') $null 30
+            if ($r.Code -ne 0) { Warn ('could not set permissions on ' + $d + ': ' + $r.Err + $r.Out) }
+        }
+        $sshdLog = Join-Path $Base 'sshd.log'   # our own log file, so the owner can read why sshd stopped
+        $bin = '"' + $sshd + '" -f "' + (Join-Path $Base 'sshd_config') + '" -E "' + $sshdLog + '"'
         if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) { [void](Invoke-Native 'sc.exe' @('delete', $ServiceName) $null 30); Start-Sleep -Seconds 2 }
         New-Service -Name $ServiceName -DisplayName 'AgentHub Remote private SSH' -BinaryPathName $bin -StartupType Automatic -Description 'SSH server that only this computer can reach; used by AgentHub Remote Support.' | Out-Null
         [void](Invoke-Native 'sc.exe' @('privs', $ServiceName, 'SeAssignPrimaryTokenPrivilege/SeTcbPrivilege/SeBackupPrivilege/SeRestorePrivilege/SeImpersonatePrivilege') $null 30)
         [void](Invoke-Native 'sc.exe' @('failure', $ServiceName, 'reset=', '86400', 'actions=', 'restart/10000/restart/10000/restart/10000') $null 30)
-        Start-Service -Name $ServiceName
+        try { Start-Service -Name $ServiceName -ErrorAction Stop }
+        catch {
+            Write-Log ('service start failed: ' + $_.Exception.Message)
+            # Collect the reason in install.log, then stop the restart loop (a disabled service is not restarted).
+            [void](Invoke-Native 'sc.exe' @('config', $ServiceName, 'start=', 'disabled') $null 30)
+            [void](Invoke-Native 'sc.exe' @('stop', $ServiceName) $null 30)
+            Start-Sleep -Seconds 2
+            $cfg = Join-Path $Base 'sshd_config'
+            $t = Invoke-Native $sshd @('-t', '-f', $cfg) $null 20
+            Write-Log ('diag sshd -t exit=' + $t.Code + ' ' + (($t.Out + ' ' + $t.Err) -replace '\s+', ' '))
+            $dd = Invoke-Native $sshd @('-ddd', '-e', '-f', $cfg) $null 5
+            Write-Log ('diag sshd -ddd: ' + ((($dd.Out + ' ' + $dd.Err) -replace '\s+', ' ')))
+            foreach ($d in @($sshData, $sshLogs)) { $a = Invoke-Native 'icacls.exe' @($d) $null 20; Write-Log ('diag acl ' + (($a.Out + ' ' + $a.Err) -replace '\s+', ' ')) }
+            if (Test-Path -LiteralPath $sshdLog) { Write-Log ('diag sshd.log: ' + ((Get-Content -LiteralPath $sshdLog -Tail 30 -ErrorAction SilentlyContinue) -join ' | ')) }
+            try { $ev = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager' } -MaxEvents 3 -ErrorAction Stop; Write-Log ('diag scm: ' + (($ev | ForEach-Object { $_.Message }) -join ' | ')) } catch { }
+            throw
+        }
         Start-Sleep -Seconds 3
         $listening = $false
         try { $listening = [bool](Get-NetTCPConnection -LocalPort $SshdPort -State Listen -ErrorAction Stop) } catch { }
