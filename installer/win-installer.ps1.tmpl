@@ -97,10 +97,25 @@ function Get-Sha256Hex([byte[]]$Bytes) {
 
 # the name shown to the owner: the computer name, letters/digits/space/dot/dash only
 function Get-NodeName {
+    if ($script:ChosenName) { return $script:ChosenName }
     $n = if ($env:HR_FAKE_HOSTNAME) { $env:HR_FAKE_HOSTNAME } else { $env:COMPUTERNAME }
     $n = ($n -replace '[^A-Za-z0-9 ._-]', '')
     if (-not $n) { $n = 'windows-pc' }
     return $n
+}
+
+function Clean-NodeName([string]$n) { return (($n -replace '[^A-Za-z0-9 ._-]', '').Trim()) }
+
+# Lets the person choose the name this computer gets in the owner's list.
+# Default: the name it already has (a re-run), else the computer name. HR_NODE_NAME sets it without asking.
+function Ask-NodeName([string]$Default) {
+    if ($env:HR_NODE_NAME) { $c = Clean-NodeName $env:HR_NODE_NAME; if ($c) { return $c } }
+    if ($env:HR_TEST -eq '1') { return $Default }
+    Say ('  This computer will appear in ' + $Owner + "'s list by name.")
+    $a = Read-Host ('  Name for this computer (press Enter to keep ' + $Default + ')')
+    $c = Clean-NodeName $a
+    if ($c) { return $c }
+    return $Default
 }
 
 # the person who is signed in at the screen (the installer may run under another administrator account)
@@ -314,6 +329,15 @@ Say '    - Nothing works until you read the approval code at the end to the pers
 Say '    - To remove it later: run  C:\ProgramData\AgentHubRemote\uninstall.ps1  as administrator.'
 Say ''
 if (-not (Ask-YesNo "  Do you want to continue?")) { Say '  Nothing was changed.'; return }
+
+# name in the owner's list: a re-run offers the name it already has
+$default = $Name
+try {
+    $ef = Join-Path $Base 'enrolled'
+    if (Test-Path -LiteralPath $ef) { $parts = (Get-Content -LiteralPath $ef -Raw).Trim() -split '\s+'; if ($parts.Count -ge 2 -and $parts[1]) { $default = $parts[1] } }
+} catch { }
+$script:ChosenName = Ask-NodeName $default
+$Name = $script:ChosenName
 
 try {
     Bold 'Step 1/6 - Preparing'

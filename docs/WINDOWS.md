@@ -40,7 +40,7 @@ You run `hermes-remote list`, then `hermes-remote approve <name> <code>`, then `
 | Task `AgentHubRemoteHelper` | runs hidden at sign-in, as the user | Runs signed jobs in the desktop session (screenshots). |
 | Power setting | optional, asked | No sleep and no hibernate while plugged in |
 
-The name of the PC comes from its computer name. Set a nickname later with `hermes-remote nickname`.
+The installer asks for a name and offers the computer name; the person can type another one (Enter keeps the offer; `HR_NODE_NAME` sets it without asking). A re-run offers the name the PC already has, and renames a PC that is still pending approval. Set a nickname later with `hermes-remote nickname`.
 
 ## Remove
 

@@ -468,6 +468,10 @@ def cmd_enroll_handler(a):
             sudo, ntype = g["sudo"], a.name
         if same:
             name = same[0]  # re-run of the installer on the same pending Mac
+            want = slug(str(d.get("hostname", "")))
+            if want != name and want not in st["nodes"] and str(d.get("hostname", "")).strip():
+                st["nodes"][want] = st["nodes"].pop(name)  # still pending: the person chose another name
+                name = want
         else:
             if sum(1 for v in st["nodes"].values() if v["state"] == "pending") >= MAX_PENDING:
                 raise ValueError("too many unapproved computers waiting; try again later")

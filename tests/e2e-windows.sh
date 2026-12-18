@@ -150,6 +150,18 @@ import json, sys
 n = json.load(open(sys.argv[1]))["nodes"]["janes-pc-2"]
 assert n["platform"] == "windows" and n["type"] == "win32" and n["info"]["arch"] == "x86", n
 PY
+# 5b2. the person can choose the name; a still-pending PC can be renamed by re-running
+HR_NODE_NAME="Front Desk!" runinst "$T/x64.ps1" "Desk PC" "kim" "$T/winbase5" >"$T/inst5.out" 2>&1 || { cat "$T/inst5.out"; failx "named install"; }
+grep -q "registered as 'front-desk'" "$T/inst5.out" && pass "typed name 'Front Desk!' became 'front-desk' (not the computer name)" || { cat "$T/inst5.out"; failx "chosen name ignored"; }
+NP1=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['nodes']['front-desk']['ssh_port'])" "$HR_HOME/relay/state/nodes.json")
+HR_NODE_NAME="Lobby PC" runinst "$T/x64.ps1" "Desk PC" "kim" "$T/winbase5" >"$T/inst5b.out" 2>&1 || { cat "$T/inst5b.out"; failx "rename re-run"; }
+python3 - "$HR_HOME/relay/state/nodes.json" "$NP1" <<'PY' && pass "re-run while pending renamed it to 'lobby-pc', same port, old name gone" || failx "pending rename"
+import json, sys
+n = json.load(open(sys.argv[1]))["nodes"]
+assert "front-desk" not in n and n["lobby-pc"]["ssh_port"] == int(sys.argv[2]) and n["lobby-pc"]["state"] == "pending", list(n)
+PY
+runinst "$T/x64.ps1" "Desk PC" "kim" "$T/winbase5" >"$T/inst5c.out" 2>&1 || { cat "$T/inst5c.out"; failx "default re-run"; }
+grep -q "registered as 'lobby-pc'" "$T/inst5c.out" && pass "a plain re-run keeps the chosen name (default is the enrolled name)" || { cat "$T/inst5c.out"; failx "name reverted"; }
 # 5c. join mode (public key): refused while the link is off, accepted when on
 ssh-keygen -q -t ed25519 -N '' -f "$T/dummy" >/dev/null
 JOINED_OFF=$(HR_BASE="$T/winbase3" HR_FAKE_HOSTNAME="Test Laptop" HR_FAKE_USER="tester2" "$PWSH" -NoProfile -NonInteractive -File "$T/joined.ps1" 2>&1 || true)
