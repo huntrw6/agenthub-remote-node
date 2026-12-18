@@ -127,6 +127,10 @@ function Get-PairCode([string]$TunnelPub, [string]$HostPub) {
 function Set-PrivateAcl([string]$Path, [bool]$IsDir) {
     # only SYSTEM and Administrators (S-1-5-18, S-1-5-32-544); other accounts get nothing
     $grant = if ($IsDir) { ':(OI)(CI)F' } else { ':F' }
+    # OpenSSH for Windows also checks the OWNER: run as SYSTEM, it only accepts SYSTEM or Administrators.
+    # A file created by the signed-in administrator is owned by that user, so sshd said 'permissions too open'.
+    $o = Invoke-Native 'icacls.exe' @($Path, '/setowner', '*S-1-5-32-544') $null 30
+    if ($o.Code -ne 0) { Write-Log ('could not set owner of ' + $Path + ': ' + $o.Err + $o.Out) }
     $r = Invoke-Native 'icacls.exe' @($Path, '/inheritance:r', '/grant:r', ('*S-1-5-18' + $grant), '/grant:r', ('*S-1-5-32-544' + $grant)) $null 30
     if ($r.Code -ne 0) { throw ('could not restrict access to ' + $Path + ': ' + $r.Err + $r.Out) }
 }
@@ -389,6 +393,7 @@ try {
             Write-Log ('diag sshd -t exit=' + $t.Code + ' ' + (($t.Out + ' ' + $t.Err) -replace '\s+', ' '))
             $dd = Invoke-Native $sshd @('-ddd', '-e', '-f', $cfg) $null 5
             Write-Log ('diag sshd -ddd: ' + ((($dd.Out + ' ' + $dd.Err) -replace '\s+', ' ')))
+            foreach ($kf in @('ssh_host_ed25519_key', 'tunnel_ed25519')) { try { Write-Log ('diag owner ' + $kf + ': ' + (Get-Acl -LiteralPath (Join-Path $Base $kf)).Owner) } catch { } }
             foreach ($d in @($sshData, $sshLogs)) { $a = Invoke-Native 'icacls.exe' @($d) $null 20; Write-Log ('diag acl ' + (($a.Out + ' ' + $a.Err) -replace '\s+', ' ')) }
             if (Test-Path -LiteralPath $sshdLog) { Write-Log ('diag sshd.log: ' + ((Get-Content -LiteralPath $sshdLog -Tail 30 -ErrorAction SilentlyContinue) -join ' | ')) }
             try { $ev = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager' } -MaxEvents 3 -ErrorAction Stop; Write-Log ('diag scm: ' + (($ev | ForEach-Object { $_.Message }) -join ' | ')) } catch { }
